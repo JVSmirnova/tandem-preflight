@@ -28,7 +28,9 @@ async function request(url, options = {}, type = 'json') {
   } catch (error) { if (error.name === 'AbortError') throw new Error('Ответ не пришёл за 20 секунд'); throw error; }
   finally { clearTimeout(timer); }
 }
-const api = (action, data = {}) => request(settings.url + '/functions/v1/tandem-preflight', { method: 'POST', headers: { 'content-type': 'application/json', apikey: settings.key, 'x-tandem-invite': $('invite').value.trim() }, body: JSON.stringify({ action, ...data }) });
+// Text/plain JSON is a CORS-safelisted request: no extra OPTIONS round trip.
+// The server still checks the invitation or the individual device token.
+const api = (action, data = {}) => request(settings.url + '/functions/v1/tandem-preflight', { method: 'POST', credentials: 'omit', headers: { 'content-type': 'text/plain;charset=UTF-8' }, body: JSON.stringify({ action, invite: $('invite').value.trim(), ...data }) });
 function renderCheck(label, text, good) {
   const li = document.createElement('li'); li.textContent = label + ': ' + text;
   if (good !== undefined) li.className = good ? 'ok' : 'fail';
@@ -48,7 +50,10 @@ async function checkConnection() {
       const rows = await request(settings.url + '/rest/v1/preflight_health?select=status', { headers: { apikey: settings.key } });
       if (rows?.[0]?.status !== 'ready') throw new Error('Нет ответа базы'); return 'тестовая запись прочитана';
     }],
-    ['Сервер уведомлений', async () => { const r = await request(settings.url + '/functions/v1/tandem-preflight'); if (!r.ok) throw new Error('Нет ответа'); return 'доступен'; }],
+    ['Сервер уведомлений', async () => {
+      if ($('invite').value.trim()) { const r = await api('key'); if (!r.publicKey) throw new Error('Нет настроек'); return 'подключение проверено'; }
+      const r = await request(settings.url + '/functions/v1/tandem-preflight'); if (!r.ok) throw new Error('Нет ответа'); return 'доступен';
+    }],
   ];
   await Promise.all(tests.map(async ([name, run]) => {
     const li = renderCheck(name, 'проверяем…'); const start = performance.now();
@@ -64,18 +69,24 @@ $('enable').onclick = async () => {
   if (!('Notification' in window) || !('PushManager' in window)) { status('Этот браузер не поддерживает пуши. На iPhone нужен iOS 16.4 или новее и запуск с экрана «Домой».'); return; }
   if (!$('invite').value.trim()) { status('Вставьте код проверки из сообщения.'); return; }
   $('enable').disabled = true;
+  let step = 'Разрешение уведомлений';
   try {
     const permission = await Notification.requestPermission();
     if (permission !== 'granted') throw new Error('Разрешите уведомления в настройках iPhone для «Тандем · тест».');
-    status('Подключаем уведомления…');
+    step = 'Получение настроек уведомлений';
+    status('1/3. Получаем настройки уведомлений…');
     const { publicKey } = await api('key');
     const key = Uint8Array.from(atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+    step = 'Подключение к сервису уведомлений iPhone';
+    status('2/3. Подключаем сервис уведомлений iPhone…');
     const sw = await registration;
     const sub = await sw.pushManager.getSubscription() || await sw.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    step = 'Сохранение подключения на сервере';
+    status('3/3. Сохраняем подключение…');
     device = await api('register', { subscription: sub.toJSON() });
     storage.set('device', JSON.stringify(device)); enableActions();
     status('Уведомления подключены. Нажмите «Проверить пуш сейчас».');
-  } catch (error) { status(error.message); }
+  } catch (error) { status(step + ': ' + error.message); }
   finally { $('enable').disabled = false; }
 };
 async function pushAction(action, button) {
