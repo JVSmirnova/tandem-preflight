@@ -1,0 +1,1 @@
+window.TANDEM_TEST = {"url":"https://djlpfxjxqiggynaaacpj.supabase.co","key":"sb_publishable_gn8gKCTYDCq40Clnx3V1mw_qz3EyQOg","bytes":259355,"sha256":"84edbfe1d71204f51faeebc29e06d64166087aea594ccfa009848252566d39ee"};
